@@ -1,7 +1,7 @@
 {
   "name": "ddl-tracker",
   "displayName": "DDL 管家",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "从邮件、微信消息（通知横幅监听+粘贴/截图）和系统通知中提取待办事项与 DDL，整理成清单、桌面小组件并在对话内提醒。",
   "author": {
     "name": "user"

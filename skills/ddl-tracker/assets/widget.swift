@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScri
     private var dragging = false
     private var lastDragEnd: Date?
     private var themeBusy = false
+    private var askedScreenPermission = false
 
     private func defaultFrame(expanded: Bool, screen: NSRect) -> NSRect {
         let h = expanded ? userH : hCollapsed
@@ -342,9 +343,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScri
     /// SCK 截取壁纸窗口（桌面层级那扇），裁出小组件背后那块取均色。
     /// 壁纸照片轮换也能跟上；需要屏幕录制权限，没权限时走文件兜底。
     private func wallpaperAvg(completion: @escaping ((CGFloat, CGFloat, CGFloat)?) -> Void) {
-        if !CGPreflightScreenCaptureAccess() {
-            dlog("[DDLWidget] screen-recording permission missing → request once")
-            _ = CGRequestScreenCaptureAccess()
+        // 没权限时不反复戳系统（否则每 2 分钟弹一次授权框）：每次运行只请求一次，其余走文件兜底
+        guard CGPreflightScreenCaptureAccess() else {
+            if !askedScreenPermission {
+                askedScreenPermission = true
+                dlog("[DDLWidget] no screen-recording permission → ask once, fallback until granted")
+                _ = CGRequestScreenCaptureAccess()
+            } else {
+                dlog("[DDLWidget] no screen-recording permission → fallback theme")
+            }
+            DispatchQueue.main.async { completion(nil) }
+            return
         }
         Task.detached { [weak self] in
             let done: ((CGFloat, CGFloat, CGFloat)?) -> Void = { r in
