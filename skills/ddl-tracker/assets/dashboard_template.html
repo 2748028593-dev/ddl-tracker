@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="refresh" content="120">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DDL 管家</title>
+<style>
+:root{--bg:#fff7ec;--card:#fffdf8;--ink:#4a3b2a;--sub:#a18b73;--line:#f0dfc4;--red:#e11d48;--redbg:#fdeaf0;--orange:#ea580c;--orangebg:#fff0e3;--amber:#b45309;--amberbg:#fdf1cf;--green:#15803d;--greenbg:#e6f5ea;--blue:#2563eb;--bluebg:#e9f1fe;--purple:#7c3aed;--purplebg:#f3ecff;--graybg:#f4ecdd;--gray:#8a7a66}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1712;--card:#262019;--ink:#f2e8d9;--sub:#ab9a83;--line:#3d3325;--red:#fb7185;--redbg:#3c1c26;--orange:#fdba74;--orangebg:#3c2716;--amber:#fcd34d;--amberbg:#3c2f13;--green:#86efac;--greenbg:#17301f;--blue:#93c5fd;--bluebg:#172438;--purple:#c4b5fd;--purplebg:#2f2350;--graybg:#2c261c;--gray:#ab9a83}}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);padding:16px;max-width:720px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px}
+h1{font-size:18px}
+h2{font-size:13px;color:var(--sub);font-weight:600;margin:10px 0 8px}
+.meta{font-size:12px;color:var(--sub)}
+.cards{display:flex;flex-direction:column;gap:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;justify-content:space-between;gap:10px;align-items:center}
+.card .t{font-size:14px;font-weight:600}
+.card .s{font-size:12px;color:var(--sub);margin-top:3px}
+.card .d{font-size:12px;font-weight:700;color:var(--blue);margin-top:3px}
+.badge{font-size:12px;padding:3px 10px;border-radius:999px;white-space:nowrap}
+.b-red{background:var(--redbg);color:var(--red)}
+.b-blue{background:var(--bluebg);color:var(--blue)}
+.b-orange{background:var(--orangebg);color:var(--orange)}
+.b-amber{background:var(--amberbg);color:var(--amber)}
+.b-green{background:var(--greenbg);color:var(--green)}
+.b-purple{background:var(--purplebg);color:var(--purple)}
+.b-done{background:var(--greenbg);color:var(--green)}
+.b-gray{background:var(--graybg);color:var(--gray)}
+.uncertain::after{content:" ⏳";font-size:12px}
+.notif{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}
+.notif .tm{color:var(--sub);font-size:11px;margin-bottom:2px}
+.empty{color:var(--sub);font-size:13px;background:var(--card);border:1px dashed var(--line);border-radius:12px;padding:18px;text-align:center}
+</style>
+</head>
+<body>
+<header><h1>🐱 DDL 管家</h1><div class="meta" id="meta"></div></header>
+<div class="cards" id="todos"></div>
+<h2>最近抓到的通知 / 微信消息</h2>
+<div class="cards" id="notifs"></div>
+<script>
+window.__DDL_DATA__ = __DDL_DATA_PAYLOAD__;
+const DATA = window.__DDL_DATA__ || {};
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const WIDGET = navigator.userAgent.indexOf("DDLWidget") !== -1;
+let todos = (DATA.todos || []).slice();
+
+function toDate(s){ return s ? new Date(String(s).replace(" ", "T")) : null; }
+function fmtStamp(d){
+  const p = n => String(n).padStart(2,"0");
+  return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+" "+p(d.getHours())+":"+p(d.getMinutes());
+}
+function fmtDelta(ddl){
+  const d = toDate(ddl);
+  if (!d || isNaN(d)) return "时间待确认";
+  let ms = d - Date.now();
+  if (ms <= 0){
+    ms = -ms;
+    const m = Math.floor(ms / 60000), h = Math.floor(ms / 3600000);
+    if (m < 60) return "🏃 进行中 · 已开始" + m + "分钟";
+    if (h < 24) return "🏃 进行中 · 已开始" + h + "小时";
+    return "🏃 进行中 · 已开始" + Math.floor(h / 24) + "天";
+  }
+  const day = Math.floor(ms / 86400000), h = Math.floor(ms % 86400000 / 3600000),
+        m = Math.floor(ms % 3600000 / 60000), s = Math.floor(ms % 60000 / 1000);
+  if (day > 0) return "还剩 " + day + "天" + h + "小时";
+  if (h > 0) return "还剩 " + h + "小时" + m + "分";
+  return "还剩 " + m + "分" + s + "秒";
+}
+function fmtDDL(s){
+  const d = toDate(s);
+  if (!d || isNaN(d)) return "";
+  const wd = ["周日","周一","周二","周三","周四","周五","周六"][d.getDay()];
+  const p = n => String(n).padStart(2,"0");
+  return (d.getMonth()+1)+"-"+p(d.getDate())+" "+wd+" "+p(d.getHours())+":"+p(d.getMinutes());
+}
+function tierOf(t){
+  if (t.status === "done") return "done";
+  if (!t.ddl) return "none";
+  const ms = toDate(t.ddl) - Date.now();
+  if (ms <= 0) return "run";
+  const D = 86400000;
+  if (ms <= 2*D) return "t1";
+  if (ms <= 3*D) return "t2";
+  if (ms <= 7*D) return "t3";
+  if (ms <= 14*D) return "t4";
+  if (ms <= 21*D) return "t5";
+  return "t6";
+}
+const ORDER = [
+  ["run","🏃 进行中","b-purple"],
+  ["t1","🚨 急急急 · 48小时内","b-red"],
+  ["t2","😺 72小时内","b-orange"],
+  ["t3","🐾 一周内","b-amber"],
+  ["t4","🐟 两周内","b-green"],
+  ["t5","🧶 三周内","b-blue"],
+  ["t6","🌈 以后再说","b-gray"],
+  ["none","🎈 时间待定","b-gray"]
+];
+function cardHTML(t, tone, isDone){
+  const badge = isDone
+    ? '<span class="badge b-done">✅ ' + (t.done_at ? esc(String(t.done_at).slice(11,16)) + " 完成" : "已完成") + '</span>'
+    : '<span class="badge ' + tone + '"' + (t.ddl ? ' data-ddl="' + esc(t.ddl) + '"' : "") + '>'
+      + (t.ddl ? fmtDelta(t.ddl) : esc(t.due_hint || "无明确时间")) + '</span>';
+  let acts = "";
+  if (WIDGET){
+    acts = isDone
+      ? '<div class="acts"><button class="act act-undo">↩️ 撤销</button></div>'
+      : '<div class="acts"><button class="act act-done">✅ 完成</button><button class="act act-snooze">⏰ 顺延1小时</button><button class="act act-del">🗑️ 删掉</button></div>';
+  }
+  return '<div class="card' + (isDone ? " done" : "") + '" data-id="' + esc(t.id) + '">'
+    + '<div><div class="t' + (t.hard ? " hard" : "") + (t.confidence === "uncertain" ? " uncertain" : "")
+    + '">' + esc(t.title) + '</div>'
+    + (t.ddl ? '<div class="d">截止 ' + fmtDDL(t.ddl) + '</div>' : "")
+    + '<div class="s">' + esc(t.source_detail || t.source || "") + '</div></div>'
+    + badge + acts + '</div>';
+}
+function renderTodos(){
+  const cont = document.getElementById("todos");
+  let html = "";
+  for (const [g, label, tone] of ORDER){
+    const items = todos.filter(t => t.status !== "deleted" && tierOf(t) === g)
+      .sort((a, b) => (toDate(a.ddl) ? toDate(a.ddl).getTime() : Infinity) - (toDate(b.ddl) ? toDate(b.ddl).getTime() : Infinity));
+    if (!items.length) continue;
+    html += "<h2>" + label + "</h2>";
+    for (const t of items) html += cardHTML(t, tone, false);
+  }
+  const doneItems = todos.filter(t => t.status === "done")
+    .sort((a, b) => String(b.done_at || "").localeCompare(String(a.done_at || "")));
+  if (doneItems.length){
+    html += "<h2>✅ 已完成</h2>";
+    for (const t of doneItems) html += cardHTML(t, "b-done", true);
+  }
+  cont.innerHTML = html || '<div class="empty">🐾 暂无待办，猫猫先眯一会儿～ 对 Qoder 说"扫一下邮件"就能记录新的</div>';
+}
+function renderNextbar(){
+  const nb = document.getElementById("nextbar");
+  if (!nb) return;
+  const cand = todos.filter(t => t.status !== "done" && t.status !== "deleted" && t.ddl && !isNaN(toDate(t.ddl)))
+    .sort((a, b) => {
+      const da = toDate(a.ddl) - Date.now(), db = toDate(b.ddl) - Date.now();
+      if ((da <= 0) !== (db <= 0)) return da <= 0 ? 1 : -1;
+      return da - db;
+    })[0];
+  nb.innerHTML = cand
+    ? (toDate(cand.ddl) - Date.now() <= 0 ? '<span>🏃 进行中：</span>' : '<span>🐱 最近：</span>')
+      + esc(cand.title) + ' <span data-ddl="' + esc(cand.ddl) + '">' + fmtDelta(cand.ddl) + '</span>'
+      + '<div class="sub">点我伸缩 · 拖我搬家 · 拉右下角调大小 🐾</div>'
+    : '🐱 暂无待办 · 点我伸缩 · 拖我搬家 🐾';
+}
+function renderAll(){
+  const total = todos.filter(t => t.status !== "deleted").length;
+  const dn = todos.filter(t => t.status === "done").length;
+  document.getElementById("meta").textContent =
+    "生成于 " + (DATA.generated || "--") + " · 🌱 完成 " + dn + "/" + total + " · 每 2 分钟自动重载数据";
+  renderTodos();
+  if (WIDGET) renderNextbar();
+}
+renderAll();
+const nfs = (DATA.notifications || []).slice().reverse();
+document.getElementById("notifs").outerHTML = nfs.length
+  ? nfs.map(n => '<div class="notif"><div class="tm">' + esc(n.ts) + '</div>'
+      + esc((n.texts || []).join(" · ")) + '</div>').join("")
+  : '<div class="empty">💤 还没抓到通知 — 监听器运行后，微信等新消息会实时出现在这里</div>';
+setInterval(() => {
+  document.querySelectorAll("[data-ddl]").forEach(el => {
+    const ddl = el.getAttribute("data-ddl");
+    if (ddl) el.textContent = fmtDelta(ddl);
+  });
+}, 1000);
+function postToApp(s){ try { window.webkit.messageHandlers.ddlwidget.postMessage(s); } catch(e){} }
+// 桌面小组件模式（DDLWidget.app 加载时）：毛玻璃半透明、圆润猫猫风、可伸缩可拉伸
+if (WIDGET) {
+  document.documentElement.style.background = "transparent";
+  document.body.style.maxWidth = "none";
+  document.body.style.padding = "30px 12px 16px";
+  document.body.style.borderRadius = "40px";
+  document.body.style.background = "linear-gradient(168deg, color-mix(in srgb, white 12%, color-mix(in srgb, var(--bg) 84%, transparent)) 0%, color-mix(in srgb, var(--bg) 84%, transparent) 46%, color-mix(in srgb, var(--ink) 6%, color-mix(in srgb, var(--bg) 80%, transparent)) 100%)";
+  document.body.style.overflowY = "auto";
+  document.body.style.overflowX = "hidden";
+  const st = document.createElement("style");
+  st.textContent = "::-webkit-scrollbar{display:none} body{cursor:default;font-family:ui-rounded,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif} *{-webkit-user-select:none}"
+    + " header{flex-direction:column;align-items:center;gap:2px;margin-bottom:10px;text-align:center}"
+    + " h1{font-size:18px;letter-spacing:.5px}"
+    + " #meta{margin-top:1px;text-align:center}"
+    + " h2{display:inline-block;background:color-mix(in srgb, var(--card) 70%, transparent);border:1px solid var(--line);border-radius:999px;padding:3px 12px;margin:10px 0 8px;font-size:12px}"
+    + " .card{background:color-mix(in srgb, var(--card) 68%, transparent);border:1.5px solid var(--line);border-radius:22px;padding:10px 12px;flex-wrap:wrap;box-shadow:0 2px 8px color-mix(in srgb, var(--ink) 6%, transparent);transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease}"
+    + " .card:hover{transform:translateY(-2px) rotate(-.6deg);box-shadow:0 4px 14px color-mix(in srgb, var(--ink) 10%, transparent)}"
+    + " .card.open{border-color:color-mix(in srgb, var(--ink) 25%, transparent)}"
+    + " .card.done{opacity:.72}"
+    + " .card.done .t{text-decoration:line-through;text-decoration-color:color-mix(in srgb, var(--ink) 40%, transparent);text-decoration-thickness:1.5px}"
+    + " .badge{white-space:normal;text-align:right;max-width:150px;border:1px solid color-mix(in srgb, var(--ink) 8%, transparent)}"
+    + " .acts{flex-basis:100%;display:none;gap:6px;margin-top:2px}"
+    + " .card.open .acts{display:flex}"
+    + " .act{flex:1;border:none;background:var(--card);border-radius:999px;font-size:12px;padding:5px 4px;font-family:inherit;color:var(--ink);-webkit-appearance:none;transition:transform .12s ease}"
+    + " .act:active{transform:scale(.94)}"
+    + " .act-done{background:var(--greenbg);color:var(--green);font-weight:700}"
+    + " .act-snooze{background:var(--bluebg);color:var(--blue)}"
+    + " .act-del{background:var(--graybg);color:var(--gray)}"
+    + " .act-undo{background:var(--graybg);color:var(--gray)}"
+    + " .card,.notif,h2{animation:pop .38s cubic-bezier(.2,.8,.3,1.2) backwards}"
+    + " .cards>:nth-child(1),.notif:nth-child(1){animation-delay:.03s}"
+    + " .cards>:nth-child(2),.notif:nth-child(2){animation-delay:.09s}"
+    + " .cards>:nth-child(3),.notif:nth-child(3){animation-delay:.15s}"
+    + " .cards>:nth-child(4){animation-delay:.21s}"
+    + " .cards>:nth-child(5){animation-delay:.27s}"
+    + " .cards>:nth-child(6){animation-delay:.33s}"
+    + " @keyframes pop{from{opacity:0;transform:translateY(7px) scale(.96)}to{opacity:1}}"
+    + " .b-red{animation:pulse 1.5s ease-in-out infinite}"
+    + " .b-purple{animation:pulse 2.4s ease-in-out infinite}"
+    + " @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}"
+    + " #nextbar{display:none;position:relative;background:color-mix(in srgb, var(--card) 82%, transparent);border:1.5px solid var(--line);border-radius:20px 20px 20px 6px;padding:10px 12px;font-size:13px;font-weight:600;box-shadow:0 2px 10px color-mix(in srgb, var(--ink) 7%, transparent)}"
+    + " #nextbar::after{content:\"\";position:absolute;left:3px;top:13px;border-style:solid;border-width:5px 7px 5px 0;border-color:transparent var(--card) transparent transparent}"
+    + " #nextbar .sub{font-weight:400;font-size:12px;color:var(--sub);margin-top:3px}"
+    + " body.collapsed{padding-top:24px}"
+    + " body.collapsed header{margin-bottom:6px}"
+    + " body.collapsed #nextbar{display:block}"
+    + " body.collapsed > :not(header):not(#nextbar):not(.ear){display:none}"
+    + " .ear{position:fixed;top:0;width:24px;height:20px;z-index:9;border:1.5px solid var(--line);border-bottom:none;background:linear-gradient(180deg,color-mix(in srgb, var(--card) 85%, transparent),color-mix(in srgb, var(--bg) 85%, transparent))}"
+    + " .ear::after{content:\"\";position:absolute;inset:5px 5px 1px;background:color-mix(in srgb, var(--redbg) 60%, #f5a9bd);border-radius:inherit;opacity:.8}"
+    + " .ear-l{left:24px;border-radius:14px 12px 2px 8px;transform-origin:bottom center;animation:earwigL 4s ease-in-out infinite}"
+    + " .ear-r{right:24px;border-radius:12px 14px 8px 2px;transform-origin:bottom center;animation:earwigR 4.6s ease-in-out infinite}"
+    + " @keyframes earwigL{0%,100%{transform:rotate(-5deg)}50%{transform:rotate(-1deg)}}"
+    + " @keyframes earwigR{0%,100%{transform:rotate(5deg)}50%{transform:rotate(1deg)}}"
+    + " .paws{position:fixed;right:14px;bottom:28px;font-size:32px;opacity:.14;transform:rotate(-18deg);pointer-events:none;z-index:0}"
+    + " .paws::after{content:\"🐾\";position:absolute;left:-30px;bottom:-14px;font-size:18px;transform:rotate(28deg);opacity:.8}"
+    + " .grip{position:fixed;right:7px;bottom:7px;width:15px;height:15px;opacity:.45;z-index:10;pointer-events:none;border-radius:5px;background:radial-gradient(circle,var(--sub) 1.4px,transparent 1.5px) 0 0/6px 6px}"
+    + " body.collapsed .grip{display:none}";
+  document.head.appendChild(st);
+  const earL = document.createElement("div"), earR = document.createElement("div");
+  earL.className = "ear ear-l"; earR.className = "ear ear-r";
+  const paws = document.createElement("div");
+  paws.className = "paws"; paws.textContent = "🐾";
+  const grip = document.createElement("div");
+  grip.className = "grip"; grip.title = "拉我调大小";
+  document.body.append(earL, earR, paws, grip);
+  // 收起时显示的"最近一条"：优先未来最近的，没有就显示进行中的
+  const nb = document.createElement("div");
+  nb.id = "nextbar";
+  document.querySelector("header").after(nb);
+  renderNextbar();
+  // Swift 端回推的最新清单（todos.json 有变动时）
+  window.__setDDLData = arr => { if (Array.isArray(arr)) { todos = arr; renderAll(); } };
+  // 伸缩由 Swift 端统一改窗口尺寸并回设 collapsed 类，这里只发消息
+  window.__setCollapsed = c => document.body.classList.toggle("collapsed", !!c);
+  window.__setTheme = t => {
+    if (!t || !t.bg) return;
+    const r = document.documentElement.style;
+    [["--bg",t.bg],["--card",t.card],["--ink",t.ink],["--sub",t.sub],["--line",t.line]].forEach(p => r.setProperty(p[0], p[1]));
+  };
+  // 点卡片展开操作按钮；点按钮发消息给 App 改 todos.json
+  document.body.addEventListener("click", e => {
+    const card = e.target.closest(".card[data-id]");
+    const btn = e.target.closest(".act");
+    if (card && btn){
+      e.stopPropagation();
+      const id = card.getAttribute("data-id");
+      const t = todos.find(x => String(x.id) === id);
+      if (btn.classList.contains("act-done")){
+        if (t){ t.status = "done"; t.done_at = fmtStamp(new Date()); }
+        postToApp("done:" + id);
+      } else if (btn.classList.contains("act-undo")){
+        if (t){ t.status = "open"; delete t.done_at; }
+        postToApp("undo:" + id);
+      } else if (btn.classList.contains("act-snooze")){
+        if (t && t.ddl && !isNaN(toDate(t.ddl))) t.ddl = fmtStamp(new Date(toDate(t.ddl).getTime() + 3600000));
+        postToApp("snooze:" + id + ":3600");
+      } else if (btn.classList.contains("act-del")){
+        if (t) t.status = "deleted";
+        postToApp("del:" + id);
+      }
+      renderAll();
+      return;
+    }
+    if (card && !card.classList.contains("done")) card.classList.toggle("open");
+  });
+  const toggle = () => postToApp("toggle");
+  document.querySelector("header").addEventListener("click", toggle);
+  nb.addEventListener("click", toggle);
+}
+</script>
+</body>
+</html>
